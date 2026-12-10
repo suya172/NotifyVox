@@ -1,17 +1,17 @@
-#Requires -Version 7
+﻿#Requires -Version 7
 <#
 .SYNOPSIS
-  NotifyVox を Self-Contained で発行し、自己署名済み MSIX と導入スクリプト一式を含む配布用 ZIP を生成する。
+  NotifyVox (Rust + Tauri 2) をビルドし、自己署名済み MSIX と導入スクリプト一式を含む配布用 ZIP を生成する。
 
 .DESCRIPTION
-  1. dotnet publish (Release / win-x64 / Self-Contained) で .NET 10 ランタイム同梱バイナリを出力
+  1. npm run build + cargo build --release でフロントエンド埋め込み済み NotifyVox.exe を出力
   2. packaging/AppxManifest.Release.xml にバージョンを埋め込んで配置
   3. Windows SDK の makeappx.exe で .msix パッケージを生成
   4. 指定された .pfx 証明書 (未指定時は .certs/NotifyVoxSigning.pfx、存在しなければ一時証明書を自動生成) で signtool.exe 署名
   5. Install.cmd / Uninstall.cmd / NotifyVox.cer / README.txt を同梱した配布用 ZIP と SHA-256 チェックサムを出力
 
 .PARAMETER Version
-  リリースバージョン (例: "0.1.0" または "v0.1.0")。省略時は Directory.Build.props の <Version> を使用する。
+  リリースバージョン (例: "0.2.0" または "v0.2.0")。省略時は src-tauri/Cargo.toml の version を使用する。
 
 .PARAMETER PfxPath
   署名用 PFX ファイルのパス。省略時は .certs/NotifyVoxSigning.pfx があれば使用し、なければ一時自己署名証明書を自動生成する。
@@ -57,11 +57,12 @@ function Find-WindowsSdkTool([string] $toolName) {
 
 function Resolve-VersionInfo([string] $rawVersion, [string] $repoRoot) {
     if ([string]::IsNullOrWhiteSpace($rawVersion)) {
-        $propsPath = Join-Path $repoRoot 'Directory.Build.props'
-        [xml]$propsXml = Get-Content -LiteralPath $propsPath -Raw
-        $rawVersion = ($propsXml.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1)
-        if ([string]::IsNullOrWhiteSpace($rawVersion)) {
-            $rawVersion = '0.1.0'
+        $cargoPath = Join-Path $repoRoot 'src-tauri\Cargo.toml'
+        $cargoRaw = Get-Content -LiteralPath $cargoPath -Raw -Encoding UTF8
+        if ($cargoRaw -match '(?m)^version\s*=\s*"([^"]+)"') {
+            $rawVersion = $Matches[1]
+        } else {
+            $rawVersion = '0.2.0'
         }
     }
 
@@ -70,7 +71,7 @@ function Resolve-VersionInfo([string] $rawVersion, [string] $repoRoot) {
         $clean = $clean.Substring(1)
     }
 
-    # SemVer のプレリリースサフィックス (例: 0.1.0-beta.1) を分離し、MSIX 用 4 桁数値バージョンを組み立てる
+    # SemVer のプレリリースサフィックス (例: 0.2.0-beta.1) を分離し、MSIX 用 4 桁数値バージョンを組み立てる
     $numericPart = ($clean -split '-')[0]
     $segments = @($numericPart -split '\.')
     while ($segments.Count -lt 3) { $segments += '0' }
@@ -82,7 +83,7 @@ function Resolve-VersionInfo([string] $rawVersion, [string] $repoRoot) {
         $semVer = "$($segments[0]).$($segments[1]).$($segments[2])"
         $appxVersion = "$($segments[0]).$($segments[1]).$($segments[2]).$($segments[3])"
     } else {
-        throw "不正なバージョン形式です: $rawVersion (例: 0.1.0 または v0.1.0)"
+        throw "不正なバージョン形式です: $rawVersion (例: 0.2.0 または v0.2.0)"
     }
 
     return [PSCustomObject]@{
@@ -136,24 +137,32 @@ New-Item -ItemType Directory -Path $bundleDir -Force | Out-Null
 
 $tempCertThumbprint = $null
 try {
-    # 1. Self-Contained Release Publish
-    Write-Host '[1/5] dotnet publish (win-x64, Self-Contained) を実行中...'
-    $appProj = Join-Path $root 'src\NotifyVox.App\NotifyVox.App.csproj'
-    dotnet publish $appProj `
-        -c Release `
-        -r win-x64 `
-        --self-contained true `
-        -p:Version=$($ver.SemVer) `
-        -p:DebugType=none `
-        -p:DebugSymbols=false `
-        --nologo `
-        -o $appDir
-    if ($LASTEXITCODE -ne 0) {
-        throw 'dotnet publish に失敗しました。'
+    # 1. Frontend & Rust Release Build
+    Write-Host '[1/5] フロントエンド (Vite) ＆ Rust (Tauri 2 Release) をビルド中...'
+    Push-Location $root
+    try {
+        npm run build
+        if ($LASTEXITCODE -ne 0) {
+            throw 'npm run build に失敗しました。'
+        }
+
+        $cargoToml = Join-Path $root 'src-tauri\Cargo.toml'
+        cargo build --manifest-path $cargoToml --release --features custom-protocol
+        if ($LASTEXITCODE -ne 0) {
+            throw 'cargo build --release に失敗しました。'
+        }
+    }
+    finally {
+        Pop-Location
     }
 
-    # 不要な .pdb 等が混入していれば除外
-    Get-ChildItem -Path $appDir -Filter '*.pdb' -Recurse -File -ErrorAction SilentlyContinue | Remove-Item -Force
+    $exePath = Join-Path $root 'src-tauri\target\release\NotifyVox.exe'
+    if (-not (Test-Path -LiteralPath $exePath)) {
+        throw "リリースバイナリが見つかりません: $exePath"
+    }
+
+    Copy-Item -LiteralPath $exePath -Destination (Join-Path $appDir 'NotifyVox.exe') -Force
+    Copy-Item -LiteralPath (Join-Path $root 'packaging\Assets') -Destination (Join-Path $appDir 'Assets') -Recurse -Force
 
     # 2. 本番用 AppxManifest.xml の配置とバージョン反映
     Write-Host '[2/5] 本番用 AppxManifest.xml を生成中...'

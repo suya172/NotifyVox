@@ -1,13 +1,13 @@
-#Requires -Version 7
+﻿#Requires -Version 7
 <#
 .SYNOPSIS
-  NotifyVox をビルドし、ビルド出力フォルダを MSIX loose layout として登録する (開発用)。
+  NotifyVox (Rust + Tauri 2) をビルドし、MSIX loose layout として登録する (開発用)。
 
 .DESCRIPTION
   UserNotificationListener はパッケージ ID を持つプロセスからしか使えない (SPEC §3.2)。
   開発者モード ON の環境では、署名なしで AppxManifest.xml を直接登録できる。
   登録後は「スタートメニューの NotifyVox (Dev)」または -Launch で起動すること。
-  (bin 内の NotifyVox.exe を直接ダブルクリックするとパッケージ ID が付かない)
+  (target 内の NotifyVox.exe を直接ダブルクリックするとパッケージ ID が付かない)
 
 .PARAMETER Configuration
   Debug / Release
@@ -52,15 +52,43 @@ if ($Unregister) {
 
 Remove-DevPackage -PreserveData
 
-$proj = Join-Path $root 'src/NotifyVox.App/NotifyVox.App.csproj'
-dotnet build $proj -c $Configuration --nologo
-if ($LASTEXITCODE -ne 0) { throw 'ビルド失敗' }
+Push-Location $root
+try {
+    Write-Host '[1/3] フロントエンドをビルド中 (npm run build)...'
+    npm run build
+    if ($LASTEXITCODE -ne 0) { throw 'フロントエンドのビルドに失敗しました' }
 
-$outDir = Join-Path $root "src/NotifyVox.App/bin/$Configuration/net10.0-windows10.0.19041.0/win-x64"
-$manifest = Join-Path $outDir 'AppxManifest.xml'
-if (-not (Test-Path $manifest)) { throw "マニフェストが見つかりません: $manifest" }
+    Write-Host "[2/3] Rust/Tauri 2 バックエンドをビルド中 ($Configuration)..."
+    $cargoToml = Join-Path $root 'src-tauri/Cargo.toml'
+    if ($Configuration -eq 'Release') {
+        cargo build --manifest-path $cargoToml --release --features custom-protocol
+    } else {
+        cargo build --manifest-path $cargoToml --features custom-protocol
+    }
+    if ($LASTEXITCODE -ne 0) { throw 'Cargo ビルドに失敗しました' }
+}
+finally {
+    Pop-Location
+}
 
-Write-Host "loose layout を登録: $outDir"
+$profileDir = if ($Configuration -eq 'Release') { 'release' } else { 'debug' }
+$exePath = Join-Path $root "src-tauri/target/$profileDir/NotifyVox.exe"
+if (-not (Test-Path -LiteralPath $exePath)) {
+    throw "ビルド済み実行ファイルが見つかりません: $exePath"
+}
+
+$stageDir = Join-Path $root 'src-tauri/target/msix-dev'
+if (Test-Path -LiteralPath $stageDir) {
+    Remove-Item -LiteralPath $stageDir -Recurse -Force
+}
+New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
+
+Copy-Item -LiteralPath $exePath -Destination (Join-Path $stageDir 'NotifyVox.exe') -Force
+Copy-Item -LiteralPath (Join-Path $root 'packaging/AppxManifest.xml') -Destination (Join-Path $stageDir 'AppxManifest.xml') -Force
+Copy-Item -LiteralPath (Join-Path $root 'packaging/Assets') -Destination (Join-Path $stageDir 'Assets') -Recurse -Force
+
+$manifest = Join-Path $stageDir 'AppxManifest.xml'
+Write-Host "[3/3] loose layout を登録: $stageDir"
 Add-AppxPackage -Register $manifest -ForceApplicationShutdown
 
 $pkg = Get-AppxPackage -Name $packageName

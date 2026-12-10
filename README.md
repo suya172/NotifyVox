@@ -1,6 +1,6 @@
 # NotifyVox
 
-Windows の通知（トースト通知）を [VOICEVOX](https://voicevox.hiroshiba.jp/) でリアルタイムに読み上げるタスクトレイ常駐アプリです。
+Windows の通知（トースト通知）を [VOICEVOX](https://voicevox.hiroshiba.jp/) でリアルタイムに読み上げるタスクトレイ常駐アプリ（Rust + Tauri 2）です。
 
 ### 機能
 
@@ -19,7 +19,7 @@ Windows の通知（トースト通知）を [VOICEVOX](https://voicevox.hiroshi
 
 ### インストール方法
 
-1. [VOICEVOX](https://voicevox.hiroshiba.jp/) をインストールして起動しておきます（.NET のインストールは不要です）。
+1. [VOICEVOX](https://voicevox.hiroshiba.jp/) をインストールして起動しておきます。
 2. [Releases](https://github.com/suya172/NotifyVox/releases) から最新の `NotifyVox-v*-win-x64.zip` をダウンロードして解凍します。
 3. フォルダ内の **`Install.cmd`** を実行します。
    - ※ 初回のみ署名証明書登録のため管理者権限の確認が表示されます。
@@ -29,14 +29,15 @@ Windows の通知（トースト通知）を [VOICEVOX](https://voicevox.hiroshi
 
 ### 開発者向け情報
 
-詳しいアーキテクチャや仕様については [SPEC.md](SPEC.md) を参照してください。
+詳しい仕様については [SPEC.md](SPEC.md) を参照してください。
 
 ```powershell
-# ビルド
-dotnet build NotifyVox.slnx
+# 依存関係インストール & フロントエンドビルド
+npm install
+npm run build
 
-# テスト実行
-dotnet test NotifyVox.slnx
+# Rust 単体テスト実行
+cargo test --manifest-path src-tauri/Cargo.toml
 
 # 開発用パッケージ登録・起動 (要 開発者モード)
 pwsh scripts/register-dev.ps1 -Launch
