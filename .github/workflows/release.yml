@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'ビルドするバージョン (例: 0.1.0 / 空欄で Directory.Build.props の値を使用)'
+        description: 'ビルドするバージョン (例: 0.2.0 / 空欄で src-tauri/Cargo.toml の値を使用)'
         required: false
         default: ''
 
@@ -23,14 +23,32 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup .NET SDK
-        uses: actions/setup-dotnet@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
         with:
-          global-json-file: global.json
+          node-version: '24'
+          cache: 'npm'
 
-      - name: Run unit tests
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install frontend dependencies & typecheck
         shell: pwsh
-        run: dotnet test NotifyVox.slnx -c Release --nologo
+        run: |
+          npm ci
+          npm run typecheck
+          npm run build
+
+      - name: Run Rust unit tests
+        shell: pwsh
+        run: cargo test --manifest-path src-tauri/Cargo.toml
 
       - name: Build & Sign MSIX Release ZIP
         shell: pwsh
@@ -90,7 +108,7 @@ jobs:
           body: |
             ## インストール手順 (Windows 10 1903+ / Windows 11 x64)
 
-            1. [VOICEVOX (0.26.0 以降)](https://voicevox.hiroshiba.jp/) をインストール・起動しておきます（.NET ランタイムの別途インストールは不要です）。
+            1. [VOICEVOX (0.26.0 以降)](https://voicevox.hiroshiba.jp/) をインストール・起動しておきます（追加ランタイムのインストールは不要です）。
             2. 下記 Assets から `NotifyVox-*-win-x64.zip` をダウンロードし、**すべて展開（解凍）** します。
             3. 展開フォルダ内の **`Install.cmd`** をダブルクリックして実行します（初回のみ署名証明書の登録のため管理者権限の確認が表示されます）。
             4. アンインストールする場合は同梱の `Uninstall.cmd` を実行すると、アプリ本体と自己署名証明書の両方を綺麗に削除できます。

@@ -86,17 +86,17 @@ Windows 上で、ユーザーが指定したアプリケーションの通知（
   永続化: 設定 JSON / 読み上げ履歴 SQLite（任意、§6.4）
 ```
 
-### 3.2 技術スタック（指定）
+### 3.2 技術スタック（v0.2.0 Rust + Tauri 2 移行後）
 
 | 層 | 採用技術 | 理由 |
 |----|----------|------|
-| 言語 / ランタイム | C# / .NET 8 (LTS) | WinRT API へのアクセスが公式にサポートされ、常駐アプリの実績が多い |
-| UI | WPF | トレイ常駐・設定画面程度の UI には十分で、WinUI 3 より実装が安定する |
-| 通知取得 | `Windows.UI.Notifications.Management.UserNotificationListener`（CsWinRT 経由） | 公式 API。アクションセンターの通知をイベント駆動で取得できる唯一の正規手段 |
+| 言語 / ランタイム | Rust (Tauri 2) | 低メモリ常駐（トレイ待機時は純 Rust プロセスのみ）と WinRT/Win32/WASAPI の直接制御 |
+| UI | Tauri 2 WebView2 + React + TypeScript + Tailwind CSS | Apple HIG 準拠のライト/ダーク自動追従モダン UI、WindowChrome 相当のカスタムタイトルバー |
+| 通知取得 | `Windows.UI.Notifications.Management.UserNotificationListener`（`windows` クレート経由） | 公式 API。アクションセンターの通知をイベント駆動で取得できる唯一の正規手段 |
 | 音声合成 | VOICEVOX エンジン HTTP API（`http://127.0.0.1:50021`） | ストリーミング合成 API（エンジン 0.26.0 以降）を使用 |
-| 音声再生 | NAudio | chunk 単位の逐次再生、出力デバイス切替、音量制御が容易 |
-| 設定永続化 | JSON（`System.Text.Json`） | 人間が直接編集・バックアップ可能 |
-| 配布形態 | MSIX または自己完結型 exe（§9 参照） | UserNotificationListener はパッケージ ID を持つアプリからの利用が前提のため、原則 MSIX とする |
+| 音声再生 | Windows WASAPI 共有モード（`windows` クレート直接制御） | chunk 単位の超低遅延逐次再生、出力デバイス切替、16bit PCM 音量制御 |
+| 設定永続化 | JSON（`serde_json`） / 履歴 JSON Lines | 既存 `.NET` 版の `settings.json` / `history.jsonl` と完全互換 |
+| 配布形態 | 自己署名 MSIX（§9 参照） | UserNotificationListener はパッケージ ID を持つアプリからの利用が前提のため MSIX とする |
 
 > **実装上の重要注意**: `UserNotificationListener` の利用には (1) アプリがパッケージ化されていること、(2) ユーザーが通知アクセス許可を与えること、の 2 点が必要。開発初期にこの前提を満たす最小アプリで疎通確認を最優先で行うこと（§10 のフェーズ 0）。
 
